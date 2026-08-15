@@ -1,10 +1,14 @@
-from agent import main_agent
 import discord
 import config
+import tools.discord_tools as discord_tools
+import json
+import datetime
+from google.adk.agents.run_config import RunConfig
+from agent import main_agent
+from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.sessions import InMemorySessionService
 from google.adk.runners import Runner
 from google.genai import types
-import tools.discord_tools as discord_tools
 
 async def get_or_create_session(session_service,app_name,user_id,session_id):
     # Checks if the session already exists or not and if not creates a new session
@@ -56,6 +60,8 @@ runner = Runner(
     session_service=session_service
 )
 allowed_user_ids = config.get_allowed_ids("ALLOWED_USER_IDS")
+allowed_channel_ids = config.get_allowed_ids("ALLOWED_CHANNEL_IDS")
+run_config = RunConfig(max_llm_calls=25)
 
 @client.event
 async def on_ready():
@@ -70,18 +76,38 @@ async def on_message(message):
     if message.author.id not in allowed_user_ids:
         # Checks if the message is by an allowed user
         return  
+
+    if message.channel.id not in allowed_channel_ids:
+        # Checks if the channel is allowed in the .env
+        return
+    
     async with message.channel.typing():
         user_id = str(message.author.id) # user id is set to the person who messaged the bot
         session = await get_or_create_session(session_service, config.APP_NAME, user_id, user_id) # session is made or fetched
         wrapped_message = types.Content(role="user", parts=[types.Part(text=message.content)])# message sent to the agent is created
         final_text = None
-        async for event in runner.run_async( # message is sent to the agent
-            user_id=user_id,
-            session_id=user_id,
-            new_message=wrapped_message
-        ):
-            if event.is_final_response(): # when it is the agent's final response it saved to final_text
-                final_text = event.content.parts[0].text#
+        try:
+            async for event in runner.run_async( # message is sent to the agent
+                user_id=user_id,
+                session_id=user_id,
+                new_message=wrapped_message,
+                run_config=run_config
+            ):
+                if event.is_final_response(): # when it is the agent's final response it saved to final_text
+                    final_text = event.content.parts[0].text
+                if event.usage_metadata:
+                    log_entry = {
+                        "event": "llm_call",
+                        "user_id": user_id,
+                        "model": config.get_env("GEMINI_MODEL"),
+                        "prompt_tokens": event.usage_metadata.prompt_token_count,
+                        "response_tokens": event.usage_metadata.candidates_token_count,
+                        "total_tokens": event.usage_metadata.total_token_count,
+                        "timestamp": datetime.datetime.now().isoformat()
+                    }
+                    print(json.dumps(log_entry))
+        except LlmCallsLimitExceededError:
+            final_text = "Sorry, that took too many steps to process — please try rephrasing or ask something simpler."
         if final_text:
             for chunk in chunk_message(final_text):
                 await message.channel.send(chunk)
