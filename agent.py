@@ -3,6 +3,14 @@ from google.adk.agents import LlmAgent
 import config
 from tools.discord_tools import send_announcement
 from tools.pushover_tools import send_pushover_notification
+from tools.spotify_tools import (
+    currently_playing,
+    recently_played,
+    skip_track,
+    previous_track,
+    set_volume
+)
+
 
 def get_current_time() -> str:
     """
@@ -19,6 +27,15 @@ main_agent = LlmAgent(
     model = config.get_model_backend(),
     name = "assistant_agent",
     instruction= "You are a helpful assistant, answer questions and use tools when appropriate",
-    tools = [get_current_time, send_announcement, send_pushover_notification]
+    tools = [
+        get_current_time,
+        send_announcement,
+        send_pushover_notification,
+        currently_playing,
+        recently_played,
+        skip_track,
+        previous_track,
+        set_volume
+    ]
 )
 # Main agent definition to be called when needed. Tools are also defined and connected to the agent
