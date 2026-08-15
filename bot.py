@@ -1,0 +1,88 @@
+from agent import main_agent
+import discord
+import config
+from google.adk.sessions import InMemorySessionService
+from google.adk.runners import Runner
+from google.genai import types
+
+async def get_or_create_session(session_service,app_name,user_id,session_id):
+    # Checks if the session already exists or not and if not creates a new session
+    session = await session_service.get_session(
+        app_name=app_name,
+        user_id=user_id,
+        session_id=session_id
+    )
+    if not session:
+        session = await session_service.create_session(
+            app_name=app_name,
+            user_id=user_id,
+            session_id=session_id
+        )
+    return session
+
+def chunk_message(text, limit = 2000):
+    # splits the message into 2000 character chunks due to discords limit. Splits at a space so words arent cut off
+    chunks = []
+    start = 0
+    while start < len(text):
+        end = start + limit
+        if end >= len(text):
+            piece = text[start:]
+            start = len(text)
+        else:
+            last_space = text.rfind(" ", start, end)
+            if last_space == -1:
+                piece = text[start:end]
+                start = end
+            else:
+                end = last_space
+                piece = text[start:end]
+                start=end + 1
+        chunks.append(piece)
+    return chunks
+
+intents = discord.Intents.default()
+intents.message_content = True
+
+client = discord.Client(intents=intents)
+
+session_service = InMemorySessionService()
+runner = Runner(
+    agent=main_agent,
+    app_name=config.APP_NAME,
+    session_service=session_service
+)
+allowed_user_ids = config.get_allowed_ids("ALLOWED_USER_IDS")
+
+@client.event
+async def on_ready():
+    print(f"Logged in as {client.user}")
+
+@client.event
+async def on_message(message):
+    if message.author.bot:
+        # Check if the message is by itself to stop infinite loops
+        return 
+    
+    if message.author.id not in allowed_user_ids:
+        # Checks if the message is by an allowed user
+        return  
+    async with message.channel.typing():
+        user_id = str(message.author.id) # user id is set to the person who messaged the bot
+        session = await get_or_create_session(session_service, config.APP_NAME, user_id, user_id) # session is made or fetched
+        wrapped_message = types.Content(role="user", parts=[types.Part(text=message.content)])# message sent to the agent is created
+        final_text = None
+        async for event in runner.run_async( # message is sent to the agent
+            user_id=user_id,
+            session_id=user_id,
+            new_message=wrapped_message
+        ):
+            if event.is_final_response(): # when it is the agent's final response it saved to final_text
+                final_text = event.content.parts[0].text#
+        if final_text:
+            for chunk in chunk_message(final_text):
+                await message.channel.send(chunk)
+        else:
+            await message.channel.send("Unable to generate a response please try again")
+
+client.run(config.get_env("DISCORD_TOKEN"))
