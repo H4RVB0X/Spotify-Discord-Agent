@@ -1,6 +1,8 @@
 import datetime
 from google.adk.agents import LlmAgent
 import config
+from tools.discord_tools import send_announcement
+from tools.pushover_tools import send_pushover_notification
 
 def get_current_time() -> str:
     """
@@ -17,6 +19,6 @@ main_agent = LlmAgent(
     model = config.get_model_backend(),
     name = "assistant_agent",
     instruction= "You are a helpful assistant, answer questions and use tools when appropriate",
-    tools = [get_current_time]
+    tools = [get_current_time, send_announcement, send_pushover_notification]
 )
 # Main agent definition to be called when needed. Tools are also defined and connected to the agent

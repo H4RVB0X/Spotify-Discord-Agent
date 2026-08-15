@@ -4,6 +4,7 @@ import config
 from google.adk.sessions import InMemorySessionService
 from google.adk.runners import Runner
 from google.genai import types
+import tools.discord_tools as discord_tools
 
 async def get_or_create_session(session_service,app_name,user_id,session_id):
     # Checks if the session already exists or not and if not creates a new session
@@ -45,6 +46,8 @@ intents = discord.Intents.default()
 intents.message_content = True
 
 client = discord.Client(intents=intents)
+
+discord_tools.set_client(client)
 
 session_service = InMemorySessionService()
 runner = Runner(
