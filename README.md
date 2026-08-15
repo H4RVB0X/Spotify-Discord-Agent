@@ -88,7 +88,7 @@ factory function.
 ## Setup
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/H4RVB0X/Spotify-Discord-Agent/tree/main
 cd spotify-discord-agent
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
