@@ -54,7 +54,7 @@ spotify-discord-agent/
 └── .env                     # not committed
 ```
 
-**Not yet built** (see Roadmap):
+**Not yet built**:
 ```
 ├── budget.py                # daily token cap, per-user cooldown
 ├── storage/                 # SQLite locally, Firestore in cloud
