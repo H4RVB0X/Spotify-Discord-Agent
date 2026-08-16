@@ -18,7 +18,7 @@ def get_allowed_ids(name):
     return(set(map(int,get_env(name).split(",")))) 
     # Splits the allowed id's from env into a list of integers
 
-def get_model_backend():
+def get_model_backend(): # have to identify if it is local litellm has to be used. everything else is universal for both models
     if get_env("MODEL_BACKEND") == "gemini":
         gemini_model = get_env("GEMINI_MODEL")
         return(gemini_model)

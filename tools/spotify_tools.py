@@ -1,15 +1,28 @@
 import spotipy
-from spotipy.oauth2 import SpotifyOAuth
 import config
+from spotipy.cache_handler import MemoryCacheHandler
+from spotipy.oauth2 import SpotifyOAuth
 from spotipy.exceptions import SpotifyException
 
 scope = "user-read-currently-playing user-read-recently-played user-read-playback-state user-modify-playback-state"
+
+token_info = {
+    "access_token": "",
+    "token_type": "Bearer",
+    "expires_in": 3600,
+    "scope": scope,
+    "expires_at": 0,
+    "refresh_token": config.get_env("SPOTIFY_REFRESH_TOKEN")
+}
+
+cache_handler = MemoryCacheHandler(token_info=token_info)
 
 sp = spotipy.Spotify(auth_manager=SpotifyOAuth(
     client_id=config.get_env("SPOTIFY_CLIENT_ID"),
     client_secret=config.get_env("SPOTIFY_CLIENT_SECRET"),
     redirect_uri="http://127.0.0.1:5000/callback",
-    scope=scope
+    scope=scope,
+    cache_handler=cache_handler
 ))
 
 def currently_playing() ->str:

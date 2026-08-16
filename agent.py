@@ -1,6 +1,7 @@
 import datetime
-from google.adk.agents import LlmAgent
 import config
+from zoneinfo import ZoneInfo
+from google.adk.agents import LlmAgent
 from tools.discord_tools import send_announcement
 from tools.pushover_tools import send_pushover_notification
 from tools.spotify_tools import (
@@ -17,7 +18,7 @@ def get_current_time() -> str:
     Returns the current time.
     It should be used if the date or time is required.
     """
-    now = datetime.datetime.now()
+    now = datetime.datetime.now(ZoneInfo("Europe/London"))
     report = (
         f'The current time is {now.strftime("%Y-%m-%d %H:%M:%S")}'
     )
