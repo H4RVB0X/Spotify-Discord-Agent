@@ -5,9 +5,10 @@ import json
 import datetime
 import asyncio
 import signal
-from google.adk.agents.run_config import RunConfig
 from agent import main_agent
 from health import run_health_server
+from listener_poller import run_poller
+from google.adk.agents.run_config import RunConfig
 from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.sessions import InMemorySessionService
 from google.adk.runners import Runner
@@ -123,17 +124,20 @@ async def main():
 
     health_task = asyncio.create_task(run_health_server())
     discord_task = asyncio.create_task(client.start(config.get_env("DISCORD_TOKEN")))
+    poller_task = asyncio.create_task(run_poller())
 
     def handle_shutdown(): # what happens when SIGTERM arrives
         print("SIGTERM recieved, shutting down")
         asyncio.create_task(client.close())
         health_task.cancel()
+        poller_task.cancel()
 
     loop.add_signal_handler(signal.SIGTERM, handle_shutdown) # register the function to run when SIGTERM is recieved
 
     await asyncio.gather(
         discord_task,
         health_task,
+        poller_task,
         return_exceptions=True
     )
 

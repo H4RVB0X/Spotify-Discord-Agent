@@ -30,3 +30,7 @@ Thumbs.db
 
 # Cache
 .cache
+
+# Storage
+
+plays.db

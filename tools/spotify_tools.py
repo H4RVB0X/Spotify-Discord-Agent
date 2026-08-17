@@ -38,6 +38,11 @@ def currently_playing() ->str:
 
     return f"Currently playing: {track_name} by {artist_name}"
 
+def _get_recently_played_raw(limit=10):
+    """Internal helper — not a tool. Returns raw API response."""
+    return sp.current_user_recently_played(limit=limit)
+
+
 def recently_played(limit: int = 10) ->str:
     """
     Used to fetch what songs were recently being played on spotify by the user
@@ -47,7 +52,7 @@ def recently_played(limit: int = 10) ->str:
     if limit < 1 or limit > 25:
         limit = 10
 
-    result = sp.current_user_recently_played(limit=limit)
+    result = _get_recently_played_raw(limit=limit)
 
     if not result['items']:
         return "No recently played tracks found."
