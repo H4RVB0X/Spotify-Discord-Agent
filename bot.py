@@ -8,6 +8,7 @@ import signal
 from agent import main_agent
 from health import run_health_server
 from listener_poller import run_poller
+from budget import check_cooldown, is_allowed, record_usage
 from google.adk.agents.run_config import RunConfig
 from google.adk.agents.invocation_context import LlmCallsLimitExceededError
 from google.adk.sessions import InMemorySessionService
@@ -85,8 +86,19 @@ async def on_message(message):
         # Checks if the channel is allowed in the .env
         return
     
+    user_id = str(message.author.id) # user id is set to the person who messaged the bot
+
+    if not check_cooldown(user_id):
+        # Checks if it has been 3 seconds before the last message
+        await message.channel.send("Give me a moment to catch up — try again in a few seconds.")
+        return
+    
+    if not is_allowed():
+        # Checks if the daily token limit has been reached
+        await message.channel.send("Daily usage limit reached — try again tomorrow.")
+        return
+    
     async with message.channel.typing():
-        user_id = str(message.author.id) # user id is set to the person who messaged the bot
         session = await get_or_create_session(session_service, config.APP_NAME, user_id, user_id) # session is made or fetched
         wrapped_message = types.Content(role="user", parts=[types.Part(text=message.content)])# message sent to the agent is created
         final_text = None
@@ -100,6 +112,7 @@ async def on_message(message):
                 if event.is_final_response(): # when it is the agent's final response it saved to final_text
                     final_text = event.content.parts[0].text
                 if event.usage_metadata:
+                    record_usage(event.usage_metadata.total_token_count)
                     log_entry = {
                         "event": "llm_call",
                         "user_id": user_id,
