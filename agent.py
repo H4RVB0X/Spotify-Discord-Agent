@@ -4,6 +4,16 @@ from zoneinfo import ZoneInfo
 from google.adk.agents import LlmAgent
 from tools.discord_tools import send_announcement
 from tools.pushover_tools import send_pushover_notification
+from tools.memory_tools import (
+    plays_on, 
+    search_plays, 
+    top_artists, 
+    top_tracks,
+    total_listening_time, 
+    listening_by_hour, 
+    listening_by_day
+)
+
 from tools.spotify_tools import (
     currently_playing,
     recently_played,
@@ -36,7 +46,14 @@ main_agent = LlmAgent(
         recently_played,
         skip_track,
         previous_track,
-        set_volume
+        set_volume,
+        plays_on,
+        search_plays,
+        top_artists,
+        top_tracks,
+        total_listening_time,
+        listening_by_hour, 
+        listening_by_day
     ]
 )
 # Main agent definition to be called when needed. Tools are also defined and connected to the agent
