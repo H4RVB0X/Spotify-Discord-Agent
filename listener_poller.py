@@ -1,6 +1,6 @@
 import asyncio
 from tools.spotify_tools import _get_recently_played_raw
-from storage.sqlite_store import store
+from storage import store
 
 POLL_INTERVAL_SECONDS = 900
 

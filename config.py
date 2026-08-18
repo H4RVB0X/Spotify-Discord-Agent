@@ -28,4 +28,14 @@ def get_model_backend(): # have to identify if it is local litellm has to be use
     else:
         raise ValueError("Backend is not gemini or ollama")
 
+def get_storage_backend():
+    backend = get_env("STORAGE_BACKEND")
+    if backend == "sqlite":
+        from storage.sqlite_store import SQLiteStore
+        return SQLiteStore()
+    elif backend == "firestore":
+        from storage.firestore_store import FirestoreStore
+        return FirestoreStore()
+    else:
+        raise ValueError("STORAGE_BACKEND must be sqlite or firestore")
 

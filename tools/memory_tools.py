@@ -1,4 +1,4 @@
-from storage.sqlite_store import store
+from storage import store
 from collections import Counter
 from datetime import datetime
 

@@ -52,4 +52,3 @@ class SQLiteStore(PlayStorage):
 
         return self.cursor.fetchall()
 
-store = SQLiteStore()
