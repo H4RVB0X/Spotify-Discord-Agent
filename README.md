@@ -1,11 +1,12 @@
 # Spotify-Discord-Agent
 
 A hand-coded Discord bot powered by a **Google ADK** agent, with full
-**Spotify** integration (read + playback control) and a swappable LLM
-backend (Gemini / Ollama). Deployed and running on **Google Cloud Run**.
+**Spotify** integration (read, playback control, and listening analytics)
+and a swappable LLM backend (Gemini / Ollama). Deployed and running on
+**Google Cloud Run**, with a dual storage backend (SQLite / Firestore).
 
-> **Status:** Phases 1–3 and 5 (stretch) complete and deployed to production.
-> Phase 4 (listening history) in progress.
+> **Status:** All planned phases complete, including stretch (playback
+> control) and analytics beyond original scope. Deployed to production.
 
 ---
 
@@ -13,21 +14,29 @@ backend (Gemini / Ollama). Deployed and running on **Google Cloud Run**.
 
 The bot listens for messages in Discord, passes them to an LLM agent built
 with Google's Agent Development Kit (ADK), and the agent decides whether to
-answer directly or call a tool — checking/controlling Spotify playback,
-posting an announcement, sending a phone notification, or (soon) querying
-listening history.
+answer directly or call one of 15 tools — checking or controlling Spotify
+playback, posting an announcement, sending a phone notification, or
+querying listening history and analytics.
 
 **Features:**
 
 - Conversational agent with tool-calling (ADK), backed by Gemini Flash-Lite
 - Spotify integration — currently playing, recently played, skip/previous
   track, volume control
+- Listening-history analytics — most-played artists/tracks, total
+  listening time, listening patterns by hour and day of week, free-text
+  search, date-range queries — all aggregated in Python over stored history
+- Background poller logging every play to persistent storage (SQLite
+  locally, Firestore in the cloud), idempotent by design
 - Swappable model backend — Gemini (cloud) or Ollama (local), via a single
   env var and factory function
+- Swappable storage backend — SQLite or Firestore, via a single env var
+  and factory function, behind one shared interface
 - Announcement tool (posts to a fixed, allowlisted channel — no
   model-chosen destinations) and Pushover phone notifications
-- Cost controls — `max_llm_calls` cap with graceful failure handling,
-  per-user and per-channel allowlists
+- Full three-tier cost control: per-turn LLM call cap, per-user cooldown,
+  daily token budget
+- User and channel allowlists, checked before any agent call
 - Structured (JSON) usage logging, Cloud Logging-compatible
 - Deployed on Cloud Run: health-checked, SIGTERM-aware, `min/max-instances=1`
 
@@ -37,35 +46,46 @@ listening history.
 
 ```
 spotify-discord-agent/
-├── config.py              # env loading, model backend factory, allowlists
-├── agent.py                # ADK agent definition + tool registration
-├── bot.py                  # discord.py client, on_message → agent, health server, signal handling
-├── health.py               # async HTTP listener on $PORT (Cloud Run health checks)
+├── config.py                # env loading, model + storage backend factories, allowlists
+├── agent.py                 # ADK agent definition + tool registration (15 tools)
+├── bot.py                   # discord.py client, on_message → agent, health server,
+│                             # signal handling, cost-control gates
+├── budget.py                 # per-user cooldown, daily token budget
+├── health.py                 # async HTTP listener on $PORT (Cloud Run health checks)
+├── listener_poller.py        # background asyncio task, polls Spotify, logs plays
+├── storage/
+│   ├── base.py               # PlayStorage abstract interface
+│   ├── sqlite_store.py       # local SQLite implementation
+│   ├── firestore_store.py    # cloud Firestore implementation
+│   └── __init__.py           # resolves the active backend via config, once, shared
 ├── tools/
-│   ├── discord_tools.py    # send_announcement()
-│   ├── pushover_tools.py   # send_pushover_notification()
-│   └── spotify_tools.py    # currently_playing(), recently_played(), skip_track(),
-│                            # previous_track(), set_volume()
+│   ├── discord_tools.py      # send_announcement()
+│   ├── pushover_tools.py     # send_pushover_notification()
+│   ├── spotify_tools.py      # currently_playing(), recently_played(), skip_track(),
+│   │                          # previous_track(), set_volume()
+│   ├── memory_tools.py       # plays_on(), search_plays(), top_artists(), top_tracks(),
+│   │                          # total_listening_time(), listening_by_hour(), listening_by_day()
+│   └── spotipy_setup.py      # one-time local script — run once to get a Spotify refresh token
 ├── tests/
-│   └── test_agent_spike.py # standalone tool-calling verification (20-message spike)
+│   ├── test_agent_spike.py   # standalone live tool-calling verification (20-message spike)
+│   ├── test_chunk_message.py # unit tests, message-chunking logic
+│   ├── test_session.py       # unit tests, session get-or-create branching (mocked)
+│   └── discord_event_test.py # scratch/manual event-handling check
+├── docs/
+│   └── decisions.md          # condensed architecture decisions record
 ├── Dockerfile
 ├── .dockerignore
 ├── requirements.txt
-└── .env                     # not committed
-```
-
-**Not yet built**:
-```
-├── budget.py                # daily token cap, per-user cooldown
-├── storage/                 # SQLite locally, Firestore in cloud
-├── tools/memory_tools.py    # top_artists(), plays_on(), search_plays()
-├── listener_poller.py       # background task, logs plays
-└── docs/adr/                # architecture decision records
+└── .env                      # not committed
 ```
 
 - All configuration goes through `config.get_env()` — never `os.environ`
   directly — so the move to GCP Secret Manager only changes *where* values
   come from, not the code.
+- Storage sits behind `storage/base.py`'s `PlayStorage` interface. Neither
+  the poller nor the memory tools know or care whether they're talking to
+  SQLite or Firestore — verified in practice, not just designed for, by
+  running the same test suite against both backends.
 - Tools take/return JSON-serialisable primitives only — no raw Discord or
   Spotify objects in a tool signature.
 - The announcement tool posts to a single, fixed, env-configured channel —
@@ -89,19 +109,42 @@ interview-defensible abstraction rather than a dead code path.
 
 ---
 
+## Storage backend
+
+SQLite locally, Firestore in production — same three-method interface
+(`save_play`, `get_plays`, `search_plays`), selected via `STORAGE_BACKEND`
+in `.env`. Both idempotent: repeated, overlapping polls never create
+duplicate rows, via a composite `(track_id, played_at)` key (SQLite
+`PRIMARY KEY` + `INSERT OR IGNORE`; Firestore deterministic document ID +
+an existence check before write).
+
+Firestore has no `GROUP BY` — all aggregation (top artists, top tracks,
+listening patterns) happens in Python (`collections.Counter`) over raw rows
+returned identically by either backend.
+
+---
+
 ## Cost & safety controls
 
-- `max_llm_calls` capped via ADK's `RunConfig`, with a caught
-  `LlmCallsLimitExceededError` giving the user a clean message instead of a
-  silent failure
-  - **Known limitation:** the cap stops further LLM calls but does not roll
-    back tool side-effects (e.g. an announcement) that already fired before
-    the limit was hit
-- User allowlist + channel allowlist, checked before any agent call
-- Bot-message guard (`message.author.bot`) to prevent relay/webhook loops
-- Structured JSON logging of `usage_metadata` (prompt/response/total
-  tokens, model) per LLM call — visible directly in Cloud Logging
-- **Not yet built:** per-user cooldown, daily token budget (`budget.py`)
+Three independent tiers, each catching a different failure mode:
+
+1. **`max_llm_calls`** (ADK `RunConfig`, capped at 25) — hard limit on LLM
+   round-trips per turn. `LlmCallsLimitExceededError` is caught explicitly
+   and returns a clean message rather than failing silently.
+   - **Known limitation:** the cap stops further LLM calls but does not
+     roll back tool side-effects (e.g. an announcement already sent) that
+     fired before the limit was hit.
+2. **Per-user cooldown** (`budget.py`) — minimum 3 seconds between messages
+   from the same user, in-memory.
+3. **Daily token budget** (`budget.py`) — 150,000 tokens/day, resets at
+   midnight, checked before every call and recorded after every response,
+   sized against the heaviest real usage day observed during development.
+
+Plus: user allowlist + channel allowlist checked before any agent call, and
+a bot-message guard (`message.author.bot`) to prevent relay/webhook loops.
+
+Structured JSON logging of `usage_metadata` (prompt/response/total tokens,
+model) per LLM call — visible directly in Cloud Logging.
 
 ---
 
@@ -115,9 +158,10 @@ Runs on Google Cloud Run:
   outside HTTP request windows, which stalls a WebSocket-driven background
   process
 - HTTP health check on `$PORT` (`health.py`, `aiohttp`), run concurrently
-  with the Discord client via `asyncio.gather`
+  with the Discord client and the listening-history poller via
+  `asyncio.gather`
 - Graceful `SIGTERM` handling — closes the Discord gateway and cancels the
-  health server cleanly on revision replacement
+  health server and poller cleanly on revision replacement
 - Secrets (Discord token, API keys, Spotify credentials) in GCP Secret
   Manager, granted to the Cloud Run service account per-secret
 - Spotify auth uses a `MemoryCacheHandler` seeded from a stored refresh
@@ -125,7 +169,8 @@ Runs on Google Cloud Run:
   exist in a fresh container, and the interactive browser OAuth flow
   cannot run headless
 
-**Deployment gotchas hit and fixed** (worth a read before your own attempt):
+**Six deployment bugs found and fixed** (full detail in
+`docs/decisions.md`):
 1. `google-adk[extensions]` is a separate install from base `google-adk`,
    needed for the `LiteLlm` import even when unused
 2. Spotify's default OAuth cache is file-based and doesn't survive into a
@@ -160,6 +205,7 @@ MODEL_BACKEND               # gemini | ollama
 GEMINI_API_KEY
 GEMINI_MODEL
 OLLAMA_MODEL
+STORAGE_BACKEND              # sqlite | firestore
 SPOTIFY_CLIENT_ID
 SPOTIFY_CLIENT_SECRET
 SPOTIFY_REFRESH_TOKEN
@@ -176,13 +222,29 @@ PORT                         # local dev only — Cloud Run injects this
 ## Testing
 
 ```bash
-python3 -m tests.test_agent_spike
+python3 -m pytest -v                    # unit tests: chunking, session logic (mocked)
+python3 -m tests.test_agent_spike       # live spike: 20-message tool-calling verification
 ```
 
-Standalone spike sends ~20 varied messages through the real agent and
-reports whether tools fire correctly and discriminate against unrelated
-queries. No formal `pytest` suite with mocked services exists yet — all
-testing so far has been live, against real Discord/Gemini/Spotify.
+Unit tests cover pure logic (message chunking, including the word-boundary
+and hard-cut edge cases) and async branching logic (session get-or-create,
+mocked with `unittest.mock.AsyncMock` and `pytest-asyncio`) without hitting
+real external services. The agent spike is a separate, deliberate category
+— a live integration check against the real Discord/Gemini/Spotify stack,
+verifying all 15 tools fire correctly and discriminate against unrelated
+queries, run on demand rather than in CI.
+
+---
+
+## Documentation
+
+`docs/decisions.md` — condensed record of the key architecture decisions:
+ADK vs. hand-rolled agent loop, Gemini vs. Ollama backend, in-process
+poller vs. a separate Cloud Run Job, the storage interface
+(SQLite/Firestore), allowlist design, the three-tier cost control
+strategy, scope decisions made during the build (what was pulled forward,
+explored and rejected, or deliberately parked), and the six deployment
+bugs found getting to Cloud Run.
 
 ---
 
@@ -195,12 +257,25 @@ testing so far has been live, against real Discord/Gemini/Spotify.
 | 3 | Spotify OAuth, currently playing / recently played | ✅ Done |
 | — | Thin Cloud Run deployment | ✅ Done |
 | 5 | Playback control (skip/previous/volume) — pulled forward from stretch | ✅ Done |
-| 4 | Listening-history storage (SQLite), poller, NL query tools | 🔨 Next |
-| 6 | Firestore migration, `budget.py` full cost controls, ADRs, test suite | ⏳ Planned |
+| 4 | Listening-history storage, poller, NL query + analytics tools | ✅ Done |
+| 6 | Firestore migration, full `budget.py` cost controls, ADRs, test suite | ✅ Done |
 
 ---
 
+## Explored and descoped
+
+- **Genre-based analytics** — verified directly against the live API
+  (`sp.artist()`) that Spotify no longer returns genre data for apps in
+  Development Mode. Confirmed by testing, not assumed; no schema change or
+  implementation attempted as a result.
+- **Music recommendation** — a materially different, harder problem than
+  analytics (predicting music the user doesn't have, vs. aggregating what
+  they've already played); remains out of scope.
+- **Explicit session lifecycle** (`/start`, idle timeout) and **persistent
+  conversation memory across restarts** — both considered mid-build,
+  parked as unplanned scope with no demonstrated need against the
+  project's actual single-user usage pattern.
+
 ## Out of scope
 
-Voice, TTS, music recommendation beyond listening-history query,
-multi-server support, web dashboard.
+Voice, TTS, multi-server support, web dashboard.

@@ -155,4 +155,6 @@ async def main():
     )
 
 discord.utils.setup_logging()
-asyncio.run(main())
+
+if __name__ == "__main__":
+    asyncio.run(main())
